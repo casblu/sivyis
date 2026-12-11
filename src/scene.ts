@@ -664,11 +664,12 @@ export class GalaxyScene {
     for (const [h, s] of this.shakes) {
       s.age += dt
       const k = Math.max(0, 1 - s.age / 0.6)
-      const amp = h.baseScale * 0.9 * k * k
+      const amp = h.baseScale * 0.55 * k * k
+      const wob = s.age * 36
       h.group.position.set(
-        s.base.x + (Math.random() - 0.5) * amp,
-        s.base.y + (Math.random() - 0.5) * amp,
-        s.base.z + (Math.random() - 0.5) * amp,
+        s.base.x + Math.sin(wob) * amp,
+        s.base.y + Math.cos(wob * 0.8) * amp * 0.65,
+        s.base.z + Math.sin(wob * 1.3) * amp * 0.4,
       )
       if (!s.fired && s.age > 0.12) {
         s.fired = true

@@ -69,7 +69,32 @@ const genrePos = new THREE.Vector3()
 const zoomTarget = new THREE.Vector3()
 const tmpArtistPos = new THREE.Vector3()
 let running = false
-let suppressClick = false
+/** True once desktop fly has captured the mouse, until the user releases it with Escape. */
+let navLockHeld = false
+let escapeRelease = false
+let swallowGen = 0
+
+/** Swallow the single click Chrome synthesizes when pointer lock ends. */
+function armSuppressClick(): void {
+  const gen = ++swallowGen
+  const swallow = (e: Event) => {
+    if (gen !== swallowGen) return
+    swallowGen++
+    document.removeEventListener('click', swallow, true)
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  document.addEventListener('click', swallow, true)
+  window.setTimeout(() => {
+    if (gen !== swallowGen) return
+    swallowGen++
+    document.removeEventListener('click', swallow, true)
+  }, 400)
+}
+
+function panelIsOpen(): boolean {
+  return !!document.getElementById('panel')?.classList.contains('open')
+}
 
 ui.onEnter = async () => {
   await audio.start()
@@ -89,6 +114,12 @@ ui.onMute = (muted) => {
 ui.onClosePanel = () => {
   galaxy.setSelected(null)
   galaxy.setViewShift(0, 0)
+  // Closing the profile with the pointer (the × button) is a user gesture, so
+  // fly mode can take the mouse back without a second click. Escape clears
+  // navLockHeld first and leaves the cursor free.
+  if (navLockHeld && fly.navMode === 'fly' && fly.finePointer && !fly.isTouch && !fly.pointerLocked) {
+    fly.lock()
+  }
 }
 /** Full-screen lightning + star strike. Same timing as the pre-Energy zap (6ff01a4 / aec4eca). */
 function playEnergyZap(artist: { id: string; name: string; color: number; position: [number, number, number] }): void {
@@ -184,6 +215,7 @@ ui.onFlyTo = (artist) => {
 
 ui.onTabChange = (tab) => {
   if (tab !== 'galaxy') {
+    navLockHeld = false
     if (fly.pointerLocked) fly.unlock()
     ui.showRecapture(false)
   }
@@ -192,6 +224,7 @@ ui.onTabChange = (tab) => {
 fly.onModeChange = (mode) => {
   ui.setNavMode(mode)
   if (mode === 'overview') {
+    navLockHeld = false
     ui.hidePanel()
     galaxy.setSelected(null)
     ui.showRecapture(false)
@@ -249,21 +282,32 @@ canvas.addEventListener('click', (e) => {
   if (fly.isTouch) return
   // Ignore the click that ends a drag (orbit/look) — only real clicks open a star.
   if (!fly.pointerLocked && Math.hypot(e.clientX - downXY[0], e.clientY - downXY[1]) > 8) return
-  if (suppressClick) {
-    suppressClick = false
-    return
-  }
   const artist = artistFromEvent(e)
   if (artist) {
     openArtist(artist)
     return
   }
-  if (fly.navMode === 'fly' && !fly.pointerLocked) fly.lock()
+  // Profile is open and the crosshair is on empty space: free the cursor so
+  // the panel can be used. Fly mode stays armed and the close button re-locks.
+  if (fly.pointerLocked && panelIsOpen()) {
+    armSuppressClick()
+    fly.unlock()
+    return
+  }
+  if (fly.navMode === 'fly' && !fly.pointerLocked && !fly.recentlyUnlocked()) fly.lock()
 })
 
 document.addEventListener('pointerlockchange', () => {
+  document.body.classList.toggle('pointer-locked', fly.pointerLocked)
+  if (fly.pointerLocked) {
+    navLockHeld = true
+    escapeRelease = false
+  } else {
+    armSuppressClick()
+    if (escapeRelease) navLockHeld = false
+  }
   if (!running || !fly.finePointer) return
-  ui.showRecapture(fly.navMode === 'fly' && !fly.pointerLocked)
+  ui.showRecapture(fly.navMode === 'fly' && !fly.pointerLocked && !panelIsOpen())
 })
 
 document.addEventListener('pointerlockerror', () => {
@@ -275,7 +319,23 @@ window.addEventListener('keydown', (e) => {
   const tag = (e.target as HTMLElement | null)?.tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA') return
 
+  if (e.key === 'Tab' && fly.pointerLocked && panelIsOpen()) {
+    // Free the cursor to use the profile. Escape still releases look on its own.
+    e.preventDefault()
+    armSuppressClick()
+    fly.unlock()
+    document.getElementById('panel-close')?.focus({ preventScroll: true })
+    return
+  }
   if (e.key === 'Escape') {
+    if (fly.pointerLocked) {
+      // First Escape only releases the mouse (the browser does this too).
+      // The profile stays open so it can be used. A second Escape closes it.
+      escapeRelease = true
+      armSuppressClick()
+      fly.unlock()
+      return
+    }
     galaxy.setSelected(null)
     ui.hidePanel()
     ui.closeWallet()
@@ -302,14 +362,15 @@ function artistFromEvent(e: MouseEvent) {
 }
 
 function openArtist(artist: NonNullable<ReturnType<GalaxyScene['pick']>>): void {
+  const keepLock = fly.pointerLocked && fly.finePointer
   const profile = getArtistProfile(artist.id)
   galaxy.setSelected(profile.baseId)
   ui.openPanel(profile)
   frameSelected(artist)
-  if (fly.pointerLocked) {
-    fly.unlock()
-    suppressClick = true
-  }
+  // Opening the profile used to call exitPointerLock, which dropped mouse-look
+  // and forced a recapture click. Stay locked. If the open itself released the
+  // lock (focus), take it back in this same click.
+  if (keepLock && !fly.pointerLocked) fly.lock()
 }
 
 function frame(): void {
@@ -401,8 +462,9 @@ function frame(): void {
     }
   }
 
-  // Full-screen opaque profile covers the galaxy: skip WebGL work unless a zap is showing it.
-  galaxy.render(performance.now() * 0.001)
+  // The payment zap is a full-screen canvas. Skip the galaxy pass while it is up
+  // so the overlay can stay on the display refresh instead of waiting on WebGL.
+  if (!document.querySelector('.screen-zap')) galaxy.render(performance.now() * 0.001)
 }
 
 frame()

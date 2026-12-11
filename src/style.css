@@ -415,6 +415,26 @@ kbd {
 }
 #recapture.hidden { display: none; }
 
+#nav-hold-hint {
+  display: none;
+  position: fixed;
+  z-index: 70;
+  top: calc(18px + var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(92vw, 640px);
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(8, 10, 28, 0.82);
+  border: 1px solid rgba(180, 210, 255, 0.35);
+  color: #e8eeff;
+  font: 500 0.78rem 'Exo 2', sans-serif;
+  letter-spacing: 0.02em;
+  text-align: center;
+  pointer-events: none;
+}
+body.pointer-locked.panel-open #nav-hold-hint { display: block; }
+
 /* —— Artist profile: bottom sheet (phone) / side panel (wide desktop) —— */
 #panel {
   position: fixed;
@@ -1687,7 +1707,17 @@ kbd {
 .slide-thumb{position:absolute;top:4px;left:4px;width:48px;height:48px;border-radius:50%;display:grid;place-items:center;font-size:1.4rem;background:radial-gradient(circle,#fff 0,#bfe3ff 35%,#f7931a 100%);box-shadow:0 0 14px rgba(160,210,255,.8);cursor:grab;touch-action:none}
 .slide-confirm.dragging .slide-thumb{cursor:grabbing;box-shadow:0 0 26px rgba(170,220,255,1)}
 .slide-confirm.confirmed .slide-label{opacity:1}
-.screen-zap{position:fixed;inset:0;width:100vw;height:100vh;z-index:9999;pointer-events:none}
+.screen-zap{
+  position:fixed;
+  inset:0;
+  width:100%;
+  height:100%;
+  z-index:100000;
+  pointer-events:none;
+  background:transparent;
+  will-change:opacity;
+  transform:translateZ(0);
+}
 
 /* —— Spotify-style artist hero —— */
 .artist-hero {
