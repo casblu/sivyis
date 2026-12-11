@@ -116,6 +116,8 @@ export class FlyControls {
   private lastTapY = 0
   /** First locked mousemove is often a huge jump — drop it. */
   private ignoreLookBurst = false
+  /** Chrome emits a pointer event when lock ends. Don't treat it as a recapture click. */
+  private ignoreLockUntil = 0
 
   private flight: Flight | null = null
   private overviewYaw = 0
@@ -159,7 +161,13 @@ export class FlyControls {
   }
 
   unlock(): void {
+    this.ignoreLockUntil = performance.now() + 350
     if (document.pointerLockElement) document.exitPointerLock()
+  }
+
+  /** True just after an intentional unlock, while the browser's synthetic click is in flight. */
+  recentlyUnlocked(): boolean {
+    return performance.now() < this.ignoreLockUntil
   }
 
   get boost(): boolean {
@@ -646,6 +654,8 @@ export class FlyControls {
   private onPointerDown = (e: PointerEvent): void => {
     if (!this.enabled) return
     if (e.pointerType === 'mouse' && e.button !== 0) return
+    // The event that follows exitPointerLock is not a request to look around.
+    if (e.pointerType === 'mouse' && this.recentlyUnlocked()) return
     const t = e.target as HTMLElement | null
     if (t && t !== this.dom && !this.dom.contains(t)) return
 

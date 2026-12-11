@@ -121,20 +121,20 @@ export class LightningFX {
       const st = this.strikes[s]
       st.age += dt
       const k = st.age / st.life
-      // re-randomize bolts a few times for crackling flicker
-      if (st.age > st.regenAt && k < 0.8) {
-        st.regenAt = st.age + 0.07 + Math.random() * 0.05
-        for (const b of st.bolts) if (Math.random() < 0.5) this.regen(b, st.radius)
-      }
+      // Bolts keep the shape they were born with. Rebuilding geometry every
+      // few frames read as stutter, and random opacity read as a strobe.
       for (const b of st.bolts) {
         const local = st.age - b.delay
         if (local < 0) { b.mat.opacity = 0; continue }
         const fade = Math.max(0, 1 - local / (st.life - b.delay))
-        b.mat.opacity = fade * (Math.random() < 0.25 ? 0.25 : 1)
+        const eased = fade * fade * (3 - 2 * fade)
+        const shimmer = 0.8 + 0.2 * Math.sin(st.age * 9 + b.seed * 12)
+        b.mat.opacity = eased * shimmer
       }
-      const fl = k < 0.08 ? k / 0.08 : Math.max(0, 1 - (k - 0.08) / 0.5)
-      st.flashMat.opacity = Math.min(1, fl * (0.9 + Math.random() * 0.3))
-      st.light.intensity = fl * 60
+      const fl = k < 0.12 ? k / 0.12 : Math.max(0, 1 - (k - 0.12) / 0.55)
+      const flE = fl * fl * (3 - 2 * fl)
+      st.flashMat.opacity = Math.min(0.8, flE * (0.75 + 0.12 * Math.sin(st.age * 7)))
+      st.light.intensity = flE * 26
       if (k >= 1) {
         for (const b of st.bolts) { b.line.geometry.dispose(); b.mat.dispose() }
         st.flashMat.dispose()
@@ -142,13 +142,14 @@ export class LightningFX {
         this.strikes.splice(s, 1)
       }
     }
-    this.camShake = Math.max(0, this.camShake - dt * 2.2)
+    this.camShake = Math.max(0, this.camShake - dt * 1.5)
   }
 
-  /** Apply transient camera jitter before render; call restoreCamera after. */
+  /** Apply a short eased shudder before render; call restoreCamera after. */
   applyCamera(cam: THREE.Camera): void {
-    const a = this.camShake * this.camShake * 0.35
-    this.camOffset.set((Math.random() - 0.5) * a, (Math.random() - 0.5) * a, (Math.random() - 0.5) * a)
+    const a = this.camShake * this.camShake * 0.16
+    const t = performance.now() * 0.001
+    this.camOffset.set(Math.sin(t * 17) * a, Math.cos(t * 13) * a * 0.65, Math.sin(t * 11) * a * 0.25)
     cam.position.add(this.camOffset)
   }
   restoreCamera(cam: THREE.Camera): void {
