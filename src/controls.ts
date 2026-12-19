@@ -1,4 +1,5 @@
 import { CLASSICAL_SHELL_RADIUS, WORLD_MAX_RADIUS } from './classicalData.ts'
+import { OUTER_SHELL_RADIUS } from './outerShellData.ts'
 import * as THREE from 'three'
 import { GENRE_BALL_RADIUS, OVERVIEW_ORBIT_RADIUS } from './genreBall.ts'
 
@@ -273,7 +274,7 @@ export class FlyControls {
 
     const distance = from.distanceTo(toPos)
     // Long hauls (e.g. out to the Classical shell) get more time so the swoop stays smooth.
-    const duration = distance > 500 ? THREE.MathUtils.clamp(3.5 + distance / 600, 3.5, 7) : THREE.MathUtils.clamp(1.5 + 2.0 * (distance / 200), 1.5, 3.5)
+    const duration = distance > 500 ? THREE.MathUtils.clamp(3.5 + distance / 620, 3.5, 9) : THREE.MathUtils.clamp(1.5 + 2.0 * (distance / 200), 1.5, 3.5)
 
     // Outward control points so the arc feels like a galactic swoop
     const mid = new THREE.Vector3().addVectors(from, toPos).multiplyScalar(0.5)
@@ -358,11 +359,13 @@ export class FlyControls {
     this.camera.getWorldDirection(this.forward)
     this.right.crossVectors(this.forward, this.up).normalize()
 
-    // Far-field cruise: speed scales up beyond the genre ball so the huge outer shell is reachable,
-    // easing back down inside the Classical smoke band so composer stars stay explorable.
+    // Far-field cruise: speed scales up beyond the genre ball so the huge outer shells are reachable,
+    // easing back down inside the Classical and outer-sound bands so those regions stay explorable.
     const len = this.camera.position.length()
-    const far = 1 + Math.min(12, Math.max(0, len - 300) / 100)
-    const band = Math.min(1, Math.abs(len - CLASSICAL_SHELL_RADIUS) / 300)
+    const far = 1 + Math.min(14, Math.max(0, len - 300) / 95)
+    const classicalBand = Math.min(1, Math.abs(len - CLASSICAL_SHELL_RADIUS) / 300)
+    const outerBand = Math.min(1, Math.abs(len - OUTER_SHELL_RADIUS) / 380)
+    const band = Math.min(classicalBand, outerBand)
     const cruise = 1 + (far - 1) * (0.2 + 0.8 * band * band)
     const max = (this.boost ? BOOST_SPEED : BASE_SPEED) * this.speedScale * cruise
     const wish = this.wishTmp.set(0, 0, 0)

@@ -162,7 +162,7 @@ export const PHILOSOPHY_SECTIONS: PhilSection[] = [
     `,
   },
   {
-    id: 'why-sivyis',
+    id: 'why-galaxy',
     kicker: 'Cosmoly',
     title: 'Why a galaxy for music?',
     html: `

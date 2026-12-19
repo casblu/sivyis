@@ -63,6 +63,14 @@ export class ProximityAudio {
     return this.started && this.ctx !== null
   }
 
+  getContext(): AudioContext | null {
+    return this.ctx
+  }
+
+  getMaster(): GainNode | null {
+    return this.master
+  }
+
   async start(): Promise<void> {
     if (this.started) {
       await this.ctx?.resume()
