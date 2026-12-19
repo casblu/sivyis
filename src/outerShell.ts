@@ -241,8 +241,8 @@ export class OuterShell {
       const pts: THREE.Vector3[] = []
       const n = path.degrees.length
       path.degrees.forEach((deg, i) => {
-        const u = (i / Math.max(1, n - 1) - 0.5) * 0.22
-        const v = deg * 0.012 + (path.id === 'path-response' ? -0.05 : path.id === 'path-call' ? 0.05 : 0)
+        const u = (i / Math.max(1, n - 1) - 0.5) * 0.34
+        const v = deg * 0.018 + (path.id === 'path-response' ? -0.06 : path.id === 'path-call' ? 0.06 : 0)
         const p = anchor.clone()
           .addScaledVector(tangent, u + (pi - 2) * 0.012)
           .addScaledVector(bitangent, v)
@@ -251,32 +251,37 @@ export class OuterShell {
         pts.push(p)
       })
       const curve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.35)
-      const tube = new THREE.TubeGeometry(curve, Math.max(48, n * 10), 2.4, 7, false)
-      const glow = new THREE.TubeGeometry(curve, Math.max(32, n * 8), 6.5, 6, false)
-      const coreMat = new THREE.MeshBasicMaterial({
+      const linePts = curve.getPoints(Math.max(48, n * 10))
+      const lineGeo = new THREE.BufferGeometry().setFromPoints(linePts)
+      const line = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({
         color: path.color,
         transparent: true,
         opacity: 0,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         fog: false,
+      }))
+      line.userData.pathLine = true
+      line.renderOrder = 1
+      this.paths.add(line)
+      const beads = curve.getPoints(Math.max(28, n * 6))
+      beads.forEach((bp, bi) => {
+        const bead = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: this.nodeTex,
+          color: path.color,
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          opacity: 0,
+          fog: false,
+        }))
+        bead.position.copy(bp)
+        const end = bi === 0 || bi === beads.length - 1
+        bead.scale.setScalar(end ? 28 : 20)
+        bead.userData.bead = true
+        bead.renderOrder = 2
+        this.paths.add(bead)
       })
-      const glowMat = new THREE.MeshBasicMaterial({
-        color: path.color,
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        fog: false,
-      })
-      const core = new THREE.Mesh(tube, coreMat)
-      const halo = new THREE.Mesh(glow, glowMat)
-      core.renderOrder = 1
-      halo.renderOrder = 1
-      core.userData.halo = false
-      halo.userData.halo = true
-      this.paths.add(halo)
-      this.paths.add(core)
     })
   }
 
@@ -329,7 +334,7 @@ export class OuterShell {
   setQuality(q: 0 | 1 | 2): void {
     this.drawCount = q === 2 ? PER_CHUNK : q === 1 ? 420 : 280
     for (const c of this.chunks) c.points.geometry.setDrawRange(0, this.drawCount)
-    this.paths.visible = q > 0
+    this.paths.visible = true
   }
 
   resize(): void {
@@ -341,15 +346,15 @@ export class OuterShell {
     const surf = Math.abs(cam.length() - OUTER_SHELL_RADIUS)
     this.proximity = smooth(FADE_FAR, FADE_NEAR, surf)
     const inside = smooth(OUTER_SHELL_HALF * 1.7, OUTER_SHELL_HALF * 0.45, surf)
-    this.glowMat.uniforms.uOpacity.value = 0.0025 + 0.022 * inside + 0.008 * this.proximity
+    this.glowMat.uniforms.uOpacity.value = 0.004 + 0.034 * inside + 0.014 * this.proximity
     this.glow.visible = true
     if (this.proximity <= 0.001) {
       if (this.group.visible) this.group.visible = false
       return
     }
     this.group.visible = true
-    const base = 1.35 * this.proximity
-    const rest = 0.035 + 0.2 * inside
+    const base = 2.15 * this.proximity
+    const rest = 0.16 + 0.36 * inside
     for (const c of this.chunks) c.mat.uniforms.uRest.value = rest
     for (const c of this.chunks) {
       const d = cam.distanceTo(c.center)
@@ -365,20 +370,29 @@ export class OuterShell {
       const sel = this.selectedId === h.node.id ? 1.35 : 1
       mat.opacity = nodeOp * (0.18 + 0.72 * near) * sel
       const pulse = 1 + Math.sin(t * 1.6 + h.position.x * 0.01) * 0.06
-      h.sprite.scale.setScalar((26 + 22 * near) * pulse * sel)
+      h.sprite.scale.setScalar((34 + 28 * near) * pulse * sel)
       h.sprite.visible = mat.opacity > 0.02
     }
-    const pathOp = this.proximity * (0.25 + 0.75 * inside)
+    const pathOp = this.proximity * (0.35 + 0.65 * Math.max(inside, 0.45))
     this.paths.traverse((obj) => {
-      const mesh = obj as THREE.Mesh
-      if (!mesh.isMesh) return
-      const mat = mesh.material as THREE.MeshBasicMaterial
-      mat.opacity = pathOp * (mesh.userData.halo ? 0.16 : 0.72)
+      const sprite = obj as THREE.Sprite
+      if (sprite.isSprite && sprite.userData.bead) {
+        const mat = sprite.material as THREE.SpriteMaterial
+        const nearFade = smooth(10, 36, cam.distanceTo(sprite.position))
+        mat.opacity = pathOp * 0.88 * (0.35 + 0.65 * nearFade)
+        sprite.visible = mat.opacity > 0.02
+        return
+      }
+      const line = obj as THREE.Line
+      if (line.userData.pathLine) {
+        const mat = line.material as THREE.LineBasicMaterial
+        mat.opacity = pathOp * 0.7
+      }
     })
   }
 
   entryPoint(dir: THREE.Vector3): THREE.Vector3 {
-    return dir.clone().normalize().multiplyScalar(OUTER_SHELL_RADIUS - OUTER_SHELL_HALF * 1.35)
+    return dir.clone().normalize().multiplyScalar(OUTER_SHELL_RADIUS - 20)
   }
 
   nodePoint(id: string): THREE.Vector3 | null {

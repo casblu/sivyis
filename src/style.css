@@ -2214,7 +2214,7 @@ html.player-open #panel {
 .search-outer b { color: #b9dcff; }
 
 .lore-hero {
-  padding: 8px 0 12px;
+  padding: calc(68px + var(--safe-top)) 52px 12px 0;
   border-bottom: 1px solid var(--line);
   margin-bottom: 14px;
 }

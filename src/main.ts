@@ -190,15 +190,22 @@ ui.onOuter = (target) => {
       fly.flyToArtist(pt, () => {
         const node = OUTER_NODE_BY_ID[target.nodeId!]
         if (node) openLore(node)
-      })
+      }, 120)
       ui.fadeGestureHint()
       return
     }
   }
-  const region = target?.regionId ? OUTER_REGION_BY_ID[target.regionId as keyof typeof OUTER_REGION_BY_ID] : null
-  const dir = region ? new THREE.Vector3(...region.dir) : galaxy.camera.getWorldDirection(new THREE.Vector3())
-  if (!region && dir.dot(galaxy.camera.position) < 0 && galaxy.camera.position.lengthSq() > 1) dir.copy(galaxy.camera.position).normalize()
-  fly.flyToArtist(galaxy.outerShell.entryPoint(dir))
+  if (!target?.regionId) {
+    const pt = galaxy.outerShell.nodePoint('contour')
+    if (pt) {
+      fly.flyToArtist(pt, undefined, 150)
+      ui.fadeGestureHint()
+      return
+    }
+  }
+  const region = OUTER_REGION_BY_ID[(target?.regionId as keyof typeof OUTER_REGION_BY_ID) ?? 'melodies']
+  const dir = new THREE.Vector3(...region.dir)
+  fly.flyToArtist(galaxy.outerShell.entryPoint(dir), undefined, 120)
   ui.fadeGestureHint()
 }
 
@@ -402,7 +409,7 @@ function frame(): void {
 
   const closest = galaxy.nearest(origin)
   const loreNear = galaxy.outerShell.nearestNode(origin)
-  if (loreNear && loreNear.distance < 180 && (!closest || loreNear.distance < closest.distance)) {
+  if (loreNear && loreNear.distance < 280 && (!closest || loreNear.distance < closest.distance)) {
     ui.setNearestLore(loreNear.handle.node.name, OUTER_REGION_BY_ID[loreNear.handle.node.regionId].name, loreNear.distance)
     if (loreNear.distance < 90) outerAudio.approach(loreNear.handle.node.cue)
   } else if (closest) ui.setNearest(closest.artist, closest.distance)

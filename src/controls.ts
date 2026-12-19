@@ -256,7 +256,7 @@ export class FlyControls {
    * Smooth cubic/bezier path toward an artist (~1.5–3.5s by distance),
    * ending ~DOLLY_NEAR_STAR away and facing the star.
    */
-  flyToArtist(target: THREE.Vector3, onDone?: () => void): void {
+  flyToArtist(target: THREE.Vector3, onDone?: () => void, standoff = DOLLY_NEAR_STAR): void {
     if (this.navMode === 'overview') {
       this.navMode = 'fly'
       this.onModeChange?.('fly')
@@ -266,7 +266,7 @@ export class FlyControls {
     const dir = new THREE.Vector3().subVectors(from, target)
     if (dir.lengthSq() < 1e-6) dir.set(0, 0.25, 1)
     dir.normalize()
-    const toPos = target.clone().addScaledVector(dir, DOLLY_NEAR_STAR)
+    const toPos = target.clone().addScaledVector(dir, standoff)
     const dist = toPos.length()
     if (dist < ZOOM_MIN_ORIGIN && dist > 1e-6) {
       /* allow near-origin approaches inside the hollow ball */
