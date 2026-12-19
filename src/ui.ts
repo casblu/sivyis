@@ -1,5 +1,11 @@
-import { CLASSICAL_PERIODS } from './classicalData.ts'
-import { isPublicDomain } from './classicalData.ts'
+import { CLASSICAL_PERIODS, isPublicDomain } from './classicalData.ts'
+import {
+  OUTER_REGION_BY_ID,
+  outerNodeMatches,
+  outerRegionMatches,
+  type OuterNode,
+  type PhilLink,
+} from './outerShellData.ts'
 import {
   ARTIST_PROFILES,
   ARTISTS,
@@ -60,6 +66,9 @@ export class UI {
   onEnter: (() => void) | null = null
   /** Fly out to the Classical outer shell (optionally a named period). */
   onClassical: ((periodId: string | null) => void) | null = null
+  /** Fly out to the outer sound shell (optionally a region or node). */
+  onOuter: ((target: { regionId?: string; nodeId?: string } | null) => void) | null = null
+  onPlayOuterCue: ((cue: string) => void) | null = null
   onMute: ((muted: boolean) => void) | null = null
   onClosePanel: (() => void) | null = null
   onToggleMode: (() => void) | null = null
@@ -150,6 +159,8 @@ export class UI {
     must(root, '#enter').addEventListener('click', () => this.onEnter?.())
     must(root, '#classical-btn').addEventListener('click', (e) => { e.stopPropagation(); this.onClassical?.(null) })
     must(root, '#classical-btn').addEventListener('pointerdown', (e) => e.stopPropagation())
+    must(root, '#outer-btn').addEventListener('click', (e) => { e.stopPropagation(); this.onOuter?.(null) })
+    must(root, '#outer-btn').addEventListener('pointerdown', (e) => e.stopPropagation())
     this.muteBtn.addEventListener('click', () => {
       this.muted = !this.muted
       this.muteBtn.textContent = this.muted ? 'Sound off' : 'Sound on'
@@ -310,6 +321,14 @@ export class UI {
       return
     }
     this.nearestEl.innerHTML = `<span class="kicker">Nearby</span><strong>${escapeHtml(artist.name)}</strong><em>${escapeHtml(artist.genre)} · ${escapeHtml(artist.subgenre)} · ${distance.toFixed(1)} ly</em>`
+  }
+
+  setNearestLore(name: string | null, region: string | null, distance: number | null): void {
+    if (!name || distance === null) {
+      this.setNearest(null, null)
+      return
+    }
+    this.nearestEl.innerHTML = `<span class="kicker">Nearby</span><strong>${escapeHtml(name)}</strong><em>${escapeHtml(region ?? 'Outer shell')} · ${distance.toFixed(0)} ly</em>`
   }
 
   setFloatLabel(artist: Artist | null, x: number, y: number, visible: boolean): void {
@@ -495,6 +514,61 @@ export class UI {
     this.panel.style.transform = ''
     this.sheetOffset = 0
     this.activeArtist = null
+  }
+
+  openLore(node: OuterNode): void {
+    if (this.tab !== 'galaxy') this.setTab('galaxy')
+    this.activeArtist = null
+    const region = OUTER_REGION_BY_ID[node.regionId]
+    const hex = '#' + node.color.toString(16).padStart(6, '0')
+    const links = node.links
+      .map(
+        (l, i) =>
+          `<button type="button" class="lore-phil-link" data-phil="${i}">${escapeHtml(l.label)}</button>`,
+      )
+      .join('')
+    must(this.panel, '#panel-body').innerHTML = `
+      <div class="lore-hero" style="--c:${hex}">
+        <p class="kicker">${escapeHtml(node.kicker)}</p>
+        <h2>${escapeHtml(node.name)}</h2>
+        <p class="lore-region">${escapeHtml(region.name)} · educational · free</p>
+      </div>
+      <div class="lore-reading">${node.reading}</div>
+      <div class="lore-actions">
+        <button type="button" class="lore-play" id="lore-play">Play demonstration</button>
+      </div>
+      <h3>Continue in Philosophy</h3>
+      <p class="demo-note">These readings stay in Cosmoly’s Philosophy section and Philosophy Web for deeper study.</p>
+      <div class="lore-links">${links}</div>
+    `
+    this.panel.style.transform = ''
+    this.sheetOffset = 0
+    this.panel.classList.add('open')
+    this.panel.setAttribute('aria-hidden', 'false')
+    const pb = must(this.panel, '#panel-body')
+    pb.scrollTop = 0
+    this.panel.scrollTop = 0
+    must(this.panel, '#lore-play').addEventListener('click', () => this.onPlayOuterCue?.(node.cue))
+    pb.querySelectorAll<HTMLButtonElement>('[data-phil]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const link = node.links[Number(btn.dataset.phil)]
+        if (link) this.openPhilosophy(link)
+      })
+    })
+  }
+
+  openPhilosophy(link: PhilLink): void {
+    this.hidePanel()
+    this.setTab('philosophy')
+    requestAnimationFrame(() => {
+      if (link.webId) {
+        this.philosophyView.querySelector('#phil-web')?.scrollIntoView({ block: 'start' })
+        this.philWeb?.openDeep(link.webId)
+        return
+      }
+      const id = link.section === 'phil-web' ? 'phil-web' : link.section ? `phil-${link.section}` : ''
+      if (id) this.philosophyView.querySelector(`#${id}`)?.scrollIntoView({ block: 'start' })
+    })
   }
 
   openWallet(): void {
@@ -789,13 +863,26 @@ export class UI {
     const classicalBtn = wantsClassical
       ? `<button type="button" class="search-hit search-classical" data-classical="${periodHit?.id ?? ''}"><b>✦ Classical sphere${periodHit ? ' · ' + escapeHtml(periodHit.name) : ''}</b><span>Fly out</span></button>`
       : ''
-    if (hits.length === 0 && !classicalBtn) {
+    const regionHit = outerRegionMatches(q)
+    const nodeHits = outerNodeMatches(q)
+    const wantsOuter = q.length >= 3 && (
+      !!regionHit || nodeHits.length > 0 ||
+      'primitive'.startsWith(q) || 'sounds'.startsWith(q) || 'melody'.startsWith(q) ||
+      'melodies'.startsWith(q) || 'theory'.startsWith(q) || q.includes('outer')
+    )
+    const outerBtn = wantsOuter
+      ? `<button type="button" class="search-hit search-outer" data-outer="${regionHit?.id ?? ''}"><b>✦ Outer sound shell${regionHit ? ' · ' + escapeHtml(regionHit.name) : ''}</b><span>Fly out</span></button>`
+      : ''
+    const outerNodeBtns = nodeHits
+      .map((n) => `<button type="button" class="search-hit search-outer" data-outer-node="${n.id}"><b>${escapeHtml(n.name)}</b><span>${escapeHtml(OUTER_REGION_BY_ID[n.regionId].name)}</span></button>`)
+      .join('')
+    if (hits.length === 0 && !classicalBtn && !outerBtn && !outerNodeBtns) {
       this.searchResults.innerHTML = `<div class="search-empty">No artists match</div>`
       this.searchResults.classList.remove('hidden')
       this.clearSearchSelection()
       return
     }
-    this.searchResults.innerHTML = classicalBtn + hits
+    this.searchResults.innerHTML = classicalBtn + outerBtn + outerNodeBtns + hits
       .map(
         (a) =>
           `<button type="button" class="search-hit" data-id="${a.id}"><b>${escapeHtml(a.name)}</b><span>${escapeHtml(a.genre)}</span></button>`,
@@ -815,6 +902,17 @@ export class UI {
       this.clearSearchSelection()
       this.searchInput.blur()
       this.onClassical?.(id)
+    })
+    this.searchResults.querySelectorAll<HTMLButtonElement>('.search-outer').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nodeId = btn.dataset.outerNode
+        const regionId = btn.dataset.outer || undefined
+        this.searchInput.value = ''
+        this.searchResults.classList.add('hidden')
+        this.clearSearchSelection()
+        this.searchInput.blur()
+        this.onOuter?.(nodeId ? { nodeId } : regionId ? { regionId } : null)
+      })
     })
     this.selectSearchHit(hits[0] ?? null)
   }
@@ -959,13 +1057,14 @@ function layout(): string {
   <div id="hud-tools">
     <button id="wallet-btn" type="button" aria-label="Open Energy wallet">Wallet</button>
     <button id="classical-btn" type="button" aria-label="Fly out to the Classical sphere">Classical</button>
+    <button id="outer-btn" type="button" aria-label="Fly out to the outer sound shell">Sounds</button>
     <button id="mode-toggle" type="button" aria-label="Enter fly exploration">Enter Fly</button>
     <button id="mute" type="button" aria-pressed="true">Sound on</button>
   </div>
 
   <div id="search-box">
     <label class="sr-only" for="search-input">Search artists</label>
-    <input id="search-input" type="search" placeholder="Search artists…" autocomplete="off" spellcheck="false" enterkeyhint="go" />
+    <input id="search-input" type="search" placeholder="Search artists &amp; sounds…" autocomplete="off" spellcheck="false" enterkeyhint="go" />
     <div id="search-results" class="hidden"></div>
     <div id="search-actions" class="hidden">
       <button id="look-at" type="button">Look At</button>

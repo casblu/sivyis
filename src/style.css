@@ -2189,7 +2189,8 @@ html.player-open #panel {
 .album-list .tile .btc-send-btn, .album-list .tile .owned-pill { align-self: flex-start; font-size: .75rem; padding: 6px 10px; }
 @media (max-width: 480px) { .tile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } }
 
-#classical-btn {
+#classical-btn,
+#outer-btn {
   min-height: var(--tap);
   min-width: var(--tap);
   padding: 10px 16px;
@@ -2204,4 +2205,35 @@ html.player-open #panel {
   touch-action: manipulation;
 }
 #classical-btn:hover { filter: brightness(1.15); }
+#outer-btn {
+  color: #b9dcff;
+  border-color: color-mix(in srgb, #b9dcff 45%, var(--line));
+}
+#outer-btn:hover { filter: brightness(1.15); }
 .search-classical b { color: #e8d6a8; }
+.search-outer b { color: #b9dcff; }
+
+.lore-hero {
+  padding: calc(68px + var(--safe-top)) 52px 12px 0;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 14px;
+}
+.lore-hero h2 { margin: 4px 0 6px; }
+.lore-region { color: var(--muted); margin: 0; font-size: 0.86rem; }
+.lore-reading p { line-height: 1.55; color: var(--ink); }
+.lore-actions { margin: 16px 0 8px; }
+.lore-play,
+.lore-phil-link {
+  min-height: var(--tap);
+  min-width: var(--tap);
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: var(--glass);
+  color: var(--accent);
+  font: 500 0.86rem 'Exo 2', sans-serif;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.lore-links { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 20px; }
+.lore-phil-link { color: #d4c4ff; border-color: color-mix(in srgb, #d4c4ff 40%, var(--line)); }

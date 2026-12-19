@@ -9,8 +9,8 @@ import { fibonacciSphere } from './genreBall.ts'
 export const CLASSICAL_SHELL_RADIUS = 1400
 /** Half thickness of the smoke band. */
 export const CLASSICAL_SHELL_HALF = 140
-/** Free-flight limit — open space beyond the shell. */
-export const WORLD_MAX_RADIUS = 2700
+/** Free-flight limit — open space beyond the outer sound shell. */
+export const WORLD_MAX_RADIUS = 3900
 
 export type ClassicalPeriod = {
   id: string

@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { ClassicalShell } from './classicalShell.ts'
+import { OuterShell } from './outerShell.ts'
 import { isPublicDomain } from './classicalData.ts'
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
@@ -528,7 +529,7 @@ export class GalaxyScene {
     this.scene.background = new THREE.Color(0x010008)
     this.scene.fog = new THREE.FogExp2(0x03010a, 0.0032)
 
-    this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 4200)
+    this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 8200)
     // Start INSIDE the hollow genre ball, looking outward at surrounding clusters
     this.camera.position.set(0, 4 + OVERVIEW_ORBIT_RADIUS * 0.35, OVERVIEW_ORBIT_RADIUS)
     this.camera.lookAt(0, 4, 0)
@@ -547,8 +548,10 @@ export class GalaxyScene {
     this.spawnArtists()
     this.classicalShell = new ClassicalShell(this.scene)
     this.classicalShell.setQuality(this.quality)
-    // Sparse deep field beyond the Classical shell (fogged: only seen out there)
-    this.scene.add(this.makeStarfield(2600, 2600, 2.2))
+    this.outerShell = new OuterShell(this.scene)
+    this.outerShell.setQuality(this.quality)
+    // Sparse deep field beyond the outer sound shell (fogged: only seen out there)
+    this.scene.add(this.makeStarfield(2600, 4300, 2.2))
     this.spawnFilaments()
     this.spawnStarMist()
 
@@ -595,6 +598,8 @@ export class GalaxyScene {
 
   /** Gigantic Classical outer shell (smoke/dust, chunked + LOD). */
   classicalShell!: ClassicalShell
+  /** Larger educational shell: primitive sounds, melodies, theory. */
+  outerShell!: OuterShell
 
   private lite = false
   /** Cheap render (1x pixel ratio) while a zap overlay is on screen. */
@@ -960,6 +965,7 @@ export class GalaxyScene {
     }
 
     this.classicalShell.update(t, camPos)
+    this.outerShell.update(t, camPos)
     this.updateStarMist(t, this.lastDt)
     this.updateZaps(Math.min(this.lastDt, 0.05))
     const lf = this.lightning
@@ -1003,6 +1009,7 @@ export class GalaxyScene {
   private applyQuality(q: QualityTier): void {
     this.quality = q
     this.classicalShell?.setQuality(q)
+    this.outerShell?.setQuality(q)
     if (this.bloomPass) {
       this.bloomPass.strength = q === 2 ? this.baseBloomStrength : q === 1 ? 0.2 : 0.12
     }
@@ -1869,6 +1876,7 @@ export class GalaxyScene {
   private onResize = (): void => {
     this.syncResolution()
     this.classicalShell?.resize()
+    this.outerShell?.resize()
   }
 }
 
