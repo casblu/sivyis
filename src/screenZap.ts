@@ -95,8 +95,8 @@ function makeStreak(
   }
 }
 
-function strokePartial(ctx: CanvasRenderingContext2D, pts: Pt[], t: number): void {
-  if (pts.length < 2 || t <= 0) return
+function tracePartial(ctx: CanvasRenderingContext2D, pts: Pt[], t: number): boolean {
+  if (pts.length < 2 || t <= 0) return false
   const last = (pts.length - 1) * Math.min(1, t)
   const iEnd = Math.floor(last)
   const frac = last - iEnd
@@ -108,10 +108,15 @@ function strokePartial(ctx: CanvasRenderingContext2D, pts: Pt[], t: number): voi
     const b = pts[iEnd + 1]
     ctx.lineTo(a[0] + (b[0] - a[0]) * frac, a[1] + (b[1] - a[1]) * frac)
   }
+  return true
+}
+
+function strokePartial(ctx: CanvasRenderingContext2D, pts: Pt[], t: number): void {
+  if (!tracePartial(ctx, pts, t)) return
   ctx.stroke()
 }
 
-export function playScreenZap(opts: { color?: number; name?: string } = {}): void {
+export function playScreenZap(opts: { color?: number; name?: string; star?: boolean } = {}): void {
   activeStop?.()
   activeStop = null
 
@@ -133,7 +138,6 @@ export function playScreenZap(opts: { color?: number; name?: string } = {}): voi
   const cv = document.createElement('canvas')
   cv.className = 'screen-zap'
   cv.setAttribute('aria-hidden', 'true')
-  document.body.appendChild(cv)
   const ctx = cv.getContext('2d', { alpha: true })
   if (!ctx) {
     cv.remove()
@@ -144,9 +148,14 @@ export function playScreenZap(opts: { color?: number; name?: string } = {}): voi
   const W = window.innerWidth
   const H = window.innerHeight
   const phone = coarse || Math.min(W, H) < 700
+  // Cap phone backing store at 1.5x. A 3x canvas is what dropped frames on a slower CPU.
   const dpr = Math.min(window.devicePixelRatio || 1, phone ? 1.5 : 2)
   cv.width = Math.round(W * dpr)
   cv.height = Math.round(H * dpr)
+  // Pin the CSS size. An unconstrained canvas uses its backing-store pixels as
+  // layout size, which widens a phone viewport mid-zap and makes the bolts jump.
+  cv.style.width = `${W}px`
+  cv.style.height = `${H}px`
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.imageSmoothingEnabled = true
   ctx.lineCap = 'round'
@@ -156,8 +165,8 @@ export function playScreenZap(opts: { color?: number; name?: string } = {}): voi
   const cy = H / 2
   const R = Math.min(W, H) * 0.28
   const rnd = mulberry32(0x2a11)
-  const inboundN = reduced ? 0 : phone ? 5 : 8
-  const outboundN = reduced ? 0 : phone ? 4 : 6
+  const inboundN = reduced ? 0 : phone ? 5 : 7
+  const outboundN = reduced ? 0 : phone ? 4 : 5
   const streaks: Streak[] = []
   for (let i = 0; i < inboundN; i++) {
     streaks.push(makeStreak(W, H, cx, cy, R, rnd, false, i * 28))
@@ -166,65 +175,16 @@ export function playScreenZap(opts: { color?: number; name?: string } = {}): voi
     streaks.push(makeStreak(W, H, cx, cy, R, rnd, true, 260 + i * 36))
   }
 
-  const mk = (w: number, h: number) => {
-    const c = document.createElement('canvas')
-    c.width = Math.max(2, Math.round(w * dpr))
-    c.height = Math.max(2, Math.round(h * dpr))
-    const g = c.getContext('2d')!
-    g.setTransform(dpr, 0, 0, dpr, 0, 0)
-    return [c, g] as const
-  }
-  const [vig, vg] = mk(W, H)
-  const grad = vg.createRadialGradient(cx, cy, R * 0.45, cx, cy, Math.max(W, H) * 0.72)
-  grad.addColorStop(0, 'rgba(4, 8, 24, 0.18)')
-  grad.addColorStop(1, 'rgba(0, 0, 10, 0.62)')
-  vg.fillStyle = grad
-  vg.fillRect(0, 0, W, H)
-
-  const S = R * 3.2
-  const [ring, rg] = mk(S, S)
-  const rc = S / 2
-  const halo = rg.createRadialGradient(rc, rc, R * 0.55, rc, rc, R * 1.45)
-  halo.addColorStop(0, `rgba(${rgb},0)`)
-  halo.addColorStop(0.42, `rgba(${rgb},0.32)`)
-  halo.addColorStop(1, `rgba(${rgb},0)`)
-  rg.fillStyle = halo
-  rg.fillRect(0, 0, S, S)
-  for (const [lw, a] of [[16, 0.14], [8, 0.28], [3, 0.92]] as const) {
-    rg.strokeStyle = `rgba(${rgb},${a})`
-    rg.lineWidth = lw
-    rg.beginPath()
-    rg.arc(rc, rc, R, 0, Math.PI * 2)
-    rg.stroke()
-  }
-  rg.strokeStyle = 'rgba(255,255,255,0.8)'
-  rg.lineWidth = 1.5
-  rg.beginPath()
-  rg.arc(rc, rc, R, 0, Math.PI * 2)
-  rg.stroke()
-  if (opts.name) {
-    rg.textAlign = 'center'
-    rg.textBaseline = 'middle'
-    rg.lineJoin = 'round'
-    rg.font = `600 ${Math.round(Math.max(16, R * 0.16))}px "Exo 2", sans-serif`
-    rg.lineWidth = 4
-    rg.strokeStyle = 'rgba(4, 8, 20, 0.65)'
-    rg.strokeText(opts.name, rc, rc)
-    rg.fillStyle = 'rgba(255,255,255,0.94)'
-    rg.fillText(opts.name, rc, rc)
-    rg.font = `500 ${Math.round(Math.max(11, R * 0.07))}px "Exo 2", sans-serif`
-    rg.fillStyle = `rgba(${rgb},0.92)`
-    rg.fillText('ENERGY SENT', rc, rc + R * 0.18)
-  }
-
-  const [flash, fg] = mk(Math.min(W, H), Math.min(W, H))
-  const flashR = Math.min(W, H) / 2
-  const flashGrad = fg.createRadialGradient(flashR, flashR, 0, flashR, flashR, flashR)
-  flashGrad.addColorStop(0, 'rgba(230, 242, 255, 0.85)')
-  flashGrad.addColorStop(0.35, `rgba(${rgb}, 0.28)`)
-  flashGrad.addColorStop(1, 'rgba(180, 210, 255, 0)')
-  fg.fillStyle = flashGrad
-  fg.fillRect(0, 0, flashR * 2, flashR * 2)
+  // Full-screen sprite blits were the dropped frames: each vignette, ring, and
+  // flash drawImage cost about 10ms on a software rasterizer. The veil is CSS,
+  // and the ring and flash are drawn as paths.
+  const root = document.createElement('div')
+  root.className = 'screen-zap-root'
+  root.setAttribute('aria-hidden', 'true')
+  // Opaque base so the galaxy can pause under the overlay without the page showing through.
+  root.style.background = `radial-gradient(circle at 50% 50%, rgba(4, 8, 24, 0.55) 0%, rgba(4, 8, 24, 0.55) ${Math.round(R * 0.45)}px, rgba(0, 0, 10, 0.92) 72%), #02010a`
+  root.appendChild(cv)
+  document.body.appendChild(root)
 
   // Start the clock on the first painted frame. A late first frame should not
   // skip the streaks that rush in at the start.
@@ -235,7 +195,7 @@ export function playScreenZap(opts: { color?: number; name?: string } = {}): voi
   const stop = () => {
     dead = true
     cancelAnimationFrame(raf)
-    cv.remove()
+    root.remove()
     if (activeStop === stop) activeStop = null
   }
   activeStop = stop
@@ -250,22 +210,68 @@ export function playScreenZap(opts: { color?: number; name?: string } = {}): voi
     }
     if (!fading && el >= HOLD) {
       fading = true
-      cv.style.transition = `opacity ${ZAP_FADE_MS}ms cubic-bezier(0.33, 1, 0.68, 1)`
-      cv.style.opacity = '0'
+      root.style.transition = `opacity ${ZAP_FADE_MS}ms cubic-bezier(0.33, 1, 0.68, 1)`
+      root.style.opacity = '0'
     }
 
     ctx.globalCompositeOperation = 'source-over'
     ctx.globalAlpha = 1
     ctx.clearRect(0, 0, W, H)
-    ctx.drawImage(vig, 0, 0, W, H)
 
     const grow = easeOutCubic(el / 260)
     // Slow breath, about 1.1 Hz, so the ring glows without strobing.
     const pulse = 0.86 + 0.14 * Math.sin(el / 140) * (reduced ? 0.25 : 1)
     const sc = 0.88 + 0.12 * grow
+    const ringR = R * sc
+    // The galaxy pauses under this overlay so the bolts can paint every refresh.
+    // The star still shakes here, on the same damped wave the scene used.
+    if (opts.star !== false) {
+      const shakeK = Math.max(0, 1 - el / 600)
+      const amp = reduced ? 0 : Math.min(W, H) * 0.018 * shakeK * shakeK
+      const wob = (el / 1000) * 36
+      const sx = cx + Math.sin(wob) * amp
+      const sy = cy + Math.cos(wob * 0.8) * amp * 0.65
+      const core = Math.max(10, R * 0.16)
+      const glow = ctx.createRadialGradient(sx, sy, 0, sx, sy, core * 2.4)
+      glow.addColorStop(0, 'rgba(255,255,255,0.95)')
+      glow.addColorStop(0.28, `rgba(${rgb},0.75)`)
+      glow.addColorStop(1, 'rgba(140, 190, 255, 0)')
+      ctx.globalCompositeOperation = 'lighter'
+      ctx.globalAlpha = grow
+      ctx.fillStyle = glow
+      ctx.beginPath()
+      ctx.arc(sx, sy, core * 2.4, 0, Math.PI * 2)
+      ctx.fill()
+    }
     ctx.globalCompositeOperation = 'lighter'
     ctx.globalAlpha = pulse * grow
-    ctx.drawImage(ring, cx - (S * sc) / 2, cy - (S * sc) / 2, S * sc, S * sc)
+    ctx.strokeStyle = `rgba(${rgb},0.28)`
+    ctx.lineWidth = 10
+    ctx.beginPath()
+    ctx.arc(cx, cy, ringR, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.strokeStyle = 'rgba(255,255,255,0.88)'
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.arc(cx, cy, ringR, 0, Math.PI * 2)
+    ctx.stroke()
+    if (opts.name) {
+      ctx.globalCompositeOperation = 'source-over'
+      ctx.globalAlpha = pulse * grow
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.lineJoin = 'round'
+      ctx.font = `600 ${Math.round(Math.max(16, R * 0.16))}px "Exo 2", sans-serif`
+      ctx.lineWidth = 4
+      ctx.strokeStyle = 'rgba(4, 8, 20, 0.65)'
+      ctx.strokeText(opts.name, cx, cy)
+      ctx.fillStyle = 'rgba(255,255,255,0.94)'
+      ctx.fillText(opts.name, cx, cy)
+      ctx.font = `500 ${Math.round(Math.max(11, R * 0.07))}px "Exo 2", sans-serif`
+      ctx.fillStyle = `rgba(${rgb},0.92)`
+      ctx.fillText('ENERGY SENT', cx, cy + R * 0.18)
+      ctx.globalCompositeOperation = 'lighter'
+    }
 
     for (const s of streaks) {
       const local = el - s.delay
@@ -274,18 +280,20 @@ export function playScreenZap(opts: { color?: number; name?: string } = {}): voi
       const fade = local < s.travel ? 1 : 1 - smooth((local - s.travel) / s.fade)
       if (fade <= 0.01) continue
       ctx.globalAlpha = fade
-      ctx.strokeStyle = 'rgba(150, 200, 255, 0.38)'
-      ctx.lineWidth = s.w * (phone ? 5 : 7)
-      strokePartial(ctx, s.pts, travel)
-      ctx.strokeStyle = 'rgba(210, 232, 255, 0.75)'
-      ctx.lineWidth = s.w * 2.6
-      strokePartial(ctx, s.pts, travel)
-      ctx.strokeStyle = 'rgba(245, 250, 255, 1)'
-      ctx.lineWidth = s.w
-      strokePartial(ctx, s.pts, travel)
+      if (tracePartial(ctx, s.pts, travel)) {
+        // Two strokes, traced once. A third wide pass pushed the busy part of
+        // the zap past the frame budget on a slow rasterizer.
+        ctx.strokeStyle = 'rgba(150, 200, 255, 0.42)'
+        ctx.lineWidth = s.w * (phone ? 4.2 : 5.4)
+        ctx.stroke()
+        ctx.strokeStyle = 'rgba(245, 250, 255, 1)'
+        ctx.lineWidth = s.w
+        ctx.stroke()
+      }
       if (travel > 0.55) {
         ctx.globalAlpha = fade * 0.7
         ctx.lineWidth = s.w * 0.7
+        ctx.strokeStyle = 'rgba(220, 236, 255, 0.9)'
         for (const br of s.branches) strokePartial(ctx, br, (travel - 0.55) / 0.45)
       }
     }
@@ -295,8 +303,15 @@ export function playScreenZap(opts: { color?: number; name?: string } = {}): voi
     if (!reduced && flashT > 0 && flashT < 420) {
       const up = flashT < 90 ? smooth(flashT / 90) : 1 - smooth((flashT - 90) / 330)
       ctx.globalAlpha = up * 0.55
-      const size = Math.min(W, H) * (0.72 + 0.2 * easeOutCubic(flashT / 420))
-      ctx.drawImage(flash, cx - size / 2, cy - size / 2, size, size)
+      const flashR = Math.min(W, H) * (0.36 + 0.1 * easeOutCubic(flashT / 420))
+      const flashGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, flashR)
+      flashGrad.addColorStop(0, 'rgba(230, 242, 255, 0.85)')
+      flashGrad.addColorStop(0.35, `rgba(${rgb}, 0.28)`)
+      flashGrad.addColorStop(1, 'rgba(180, 210, 255, 0)')
+      ctx.fillStyle = flashGrad
+      ctx.beginPath()
+      ctx.arc(cx, cy, flashR, 0, Math.PI * 2)
+      ctx.fill()
     }
 
     ctx.globalAlpha = 1

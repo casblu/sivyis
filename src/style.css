@@ -1707,16 +1707,21 @@ body.pointer-locked.panel-open #nav-hold-hint { display: block; }
 .slide-thumb{position:absolute;top:4px;left:4px;width:48px;height:48px;border-radius:50%;display:grid;place-items:center;font-size:1.4rem;background:radial-gradient(circle,#fff 0,#bfe3ff 35%,#f7931a 100%);box-shadow:0 0 14px rgba(160,210,255,.8);cursor:grab;touch-action:none}
 .slide-confirm.dragging .slide-thumb{cursor:grabbing;box-shadow:0 0 26px rgba(170,220,255,1)}
 .slide-confirm.confirmed .slide-label{opacity:1}
-.screen-zap{
+.screen-zap-root{
   position:fixed;
+  inset:0;
+  z-index:100000;
+  pointer-events:none;
+  will-change:opacity;
+  transform:translateZ(0);
+}
+.screen-zap{
+  position:absolute;
   inset:0;
   width:100%;
   height:100%;
-  z-index:100000;
   pointer-events:none;
   background:transparent;
-  will-change:opacity;
-  transform:translateZ(0);
 }
 
 /* —— Spotify-style artist hero —— */
@@ -1770,7 +1775,7 @@ body.pointer-locked.panel-open #nav-hold-hint { display: block; }
 #panel { will-change: transform, opacity; contain: layout paint; }
 #panel.open { transition: transform 0.35s cubic-bezier(0.2,0.8,0.2,1), opacity 0.8s cubic-bezier(0.33,1,0.68,1) !important; }
 #panel.open.zapping { opacity: 0.06; transition: opacity 0.22s ease-out !important; }
-.screen-zap { will-change: opacity; }
+.screen-zap-root { will-change: opacity; }
 
 /* —— Send section: close, receipt, recent zaps, history —— */
 .send-head { display: flex; align-items: center; justify-content: space-between; }

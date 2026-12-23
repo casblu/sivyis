@@ -130,6 +130,9 @@ ui.onClosePanel = () => {
     fly.lock()
   }
 }
+/** While the payment overlay is up, the galaxy skips its WebGL frame so the bolts keep the display cadence. */
+let paymentZapUntil = 0
+
 /** Full-screen lightning + star strike. Same timing as the pre-Energy zap (6ff01a4 / aec4eca). */
 function playEnergyZap(artist: { id: string; name: string; color: number; position: [number, number, number] }): void {
   const panel = document.getElementById('panel')
@@ -147,8 +150,15 @@ function playEnergyZap(artist: { id: string; name: string; color: number; positi
   }, ZAP_HOLD_MS + ZAP_FADE_MS + 100)
   galaxy.setLite(true)
   galaxy.zapArtist(artist.id)
-  playScreenZap({ color: artist.color, name: artist.name })
+  // The overlay draws the shaking star. Pausing the galaxy keeps a slow GPU
+  // from stalling the lightning, which shares this thread.
+  paymentZapUntil = performance.now() + ZAP_HOLD_MS
+  canvas!.style.visibility = 'hidden'
+  playScreenZap({ color: artist.color, name: artist.name, star: true })
   announceLocalZap(artist.id)
+  window.setTimeout(() => {
+    canvas!.style.visibility = ''
+  }, ZAP_HOLD_MS)
   window.setTimeout(() => galaxy.setLite(false), ZAP_HOLD_MS + ZAP_FADE_MS + 120)
 }
 
@@ -577,9 +587,9 @@ function frame(): void {
     }
   }
 
-  // Keep rendering during a zap so the star shake and the ring stay visible
-  // through the faded profile. Distant zaps are drawn in this same pass.
-  galaxy.render(performance.now() * 0.001)
+  // Distant zaps still render in this pass. The payment overlay pauses the
+  // galaxy for its hold, then the scene comes back as the overlay fades.
+  if (performance.now() >= paymentZapUntil) galaxy.render(performance.now() * 0.001)
 }
 
 frame()

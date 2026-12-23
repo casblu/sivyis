@@ -13,6 +13,8 @@ export type LiveZap = {
 
 const CHANNEL = 'cosmoly-zap-live'
 const STORE = 'cosmoly-zap-live'
+/** Nonces this tab just sent. A second BroadcastChannel on the same page hears them, and that must not replay the strike. */
+const localNonces = new Set<string>()
 
 function parse(raw: unknown): LiveZap | null {
   if (!raw || typeof raw !== 'object') return null
@@ -29,6 +31,8 @@ export function announceLocalZap(artistId: string): void {
     at: Date.now(),
     nonce: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
   }
+  localNonces.add(event.nonce)
+  if (localNonces.size > 40) localNonces.clear()
   try {
     const ch = new BroadcastChannel(CHANNEL)
     ch.postMessage(event)
@@ -48,7 +52,7 @@ export function subscribeLiveZaps(onZap: (event: LiveZap) => void): () => void {
   const seen = new Set<string>()
   const deliver = (raw: unknown) => {
     const event = parse(raw)
-    if (!event || seen.has(event.nonce)) return
+    if (!event || seen.has(event.nonce) || localNonces.has(event.nonce)) return
     seen.add(event.nonce)
     if (seen.size > 40) seen.clear()
     onZap(event)

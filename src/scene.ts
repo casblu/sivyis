@@ -699,7 +699,7 @@ export class GalaxyScene {
         const dist = this.camera.position.distanceTo(s.base)
         // Keep a distant burst at a readable world size without filling the screen up close.
         const radius = s.distant
-          ? Math.max(h.baseScale * 10, Math.min(70, dist * 0.08))
+          ? Math.max(h.baseScale * 14, Math.min(90, dist * 0.18))
           : Math.max(3, h.baseScale * 6)
         this.lightning?.strike(s.base, h.baseScale, {
           shake: !s.distant,

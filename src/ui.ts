@@ -669,6 +669,9 @@ export class UI {
         }
         status.classList.remove('err')
         status.textContent = ''
+        // Start the lightning before rewriting the receipt. That DOM work was
+        // landing on the first animation frames and dropping them on a slow CPU.
+        this.onEnergy?.(artist, 'zap')
         // Single-use slider → receipt. Close and reopen to send again.
         must(form, '#zap-confirm').innerHTML = `
           <div class="send-receipt" role="status">
@@ -678,7 +681,6 @@ export class UI {
         this.refreshArtistWalletBits(artist)
         const recent = form.querySelector('#send-recent-list')
         if (recent) recent.innerHTML = this.txRows(wallet.txsToArtist(artist.baseId), false)
-        this.onEnergy?.(artist, 'zap')
       }, slideLabel(), true)
     }
     draw()
