@@ -1,10 +1,12 @@
 /**
- * Zap events that other views of this same browser can see.
+ * Zap events other views can see.
  *
- * Cosmoly has no shared server. Wallet zaps live in this browser's localStorage.
- * BroadcastChannel plus the storage event carries a zap to other tabs of this
- * origin. It does not reach another person's phone or computer.
+ * BroadcastChannel and the storage event carry a zap to other tabs of this browser.
+ * Public Nostr relays carry the same small event to other people's browsers.
+ * The payload is only the artist id, a timestamp, and a nonce.
  */
+import { isFreshZap, publishZap, subscribeNostrZaps } from './zapNostr.ts'
+
 export type LiveZap = {
   artistId: string
   at: number
@@ -24,7 +26,7 @@ function parse(raw: unknown): LiveZap | null {
   return { artistId: v.artistId, at: v.at, nonce: v.nonce }
 }
 
-/** Tell other tabs in this browser that this tab just zapped a star. */
+/** Tell other tabs, and other people's browsers, that this tab just zapped a star. */
 export function announceLocalZap(artistId: string): void {
   const event: LiveZap = {
     artistId,
@@ -45,16 +47,18 @@ export function announceLocalZap(artistId: string): void {
   } catch {
     /* private mode */
   }
+  publishZap(event)
 }
 
-/** Hear zaps announced by other tabs of this browser. The sending tab does not hear itself. */
+/** Hear zaps from other tabs of this browser and from other people on the public relays. */
 export function subscribeLiveZaps(onZap: (event: LiveZap) => void): () => void {
   const seen = new Set<string>()
   const deliver = (raw: unknown) => {
     const event = parse(raw)
     if (!event || seen.has(event.nonce) || localNonces.has(event.nonce)) return
+    if (!isFreshZap(event.at)) return
     seen.add(event.nonce)
-    if (seen.size > 40) seen.clear()
+    if (seen.size > 80) seen.clear()
     onZap(event)
   }
   let channel: BroadcastChannel | null = null
@@ -73,8 +77,10 @@ export function subscribeLiveZaps(onZap: (event: LiveZap) => void): () => void {
     }
   }
   window.addEventListener('storage', onStorage)
+  const stopNostr = subscribeNostrZaps((event) => deliver(event))
   return () => {
     channel?.close()
     window.removeEventListener('storage', onStorage)
+    stopNostr()
   }
 }

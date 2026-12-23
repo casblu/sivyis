@@ -162,12 +162,13 @@ function playEnergyZap(artist: { id: string; name: string; color: number; positi
   window.setTimeout(() => galaxy.setLite(false), ZAP_HOLD_MS + ZAP_FADE_MS + 120)
 }
 
-// Other tabs of this browser. There is no server that carries zaps between people.
+// Other tabs of this browser, and other people via the public Nostr relays.
 subscribeLiveZaps((event) => {
   galaxy.showDistantZap(event.artistId)
   if (location.search.includes('debug')) {
-    const w = window as unknown as { __liveZaps?: string[] }
+    const w = window as unknown as { __liveZaps?: string[]; __liveZapAt?: number[] }
     w.__liveZaps = [...(w.__liveZaps ?? []), event.artistId]
+    w.__liveZapAt = [...(w.__liveZapAt ?? []), Date.now()]
   }
 })
 
