@@ -66,11 +66,11 @@ export class LightningFX {
     this.lowQuality = lowQuality
   }
 
-  strike(pos: THREE.Vector3, starSize: number): void {
-    const radius = Math.max(3, starSize * 6)
+  strike(pos: THREE.Vector3, starSize: number, opts?: { shake?: boolean; radius?: number; bolts?: number }): void {
+    const radius = opts?.radius ?? Math.max(3, starSize * 6)
     const group = new THREE.Group()
     group.position.copy(pos)
-    const count = this.lowQuality() ? 6 : 10
+    const count = opts?.bolts ?? (this.lowQuality() ? 4 : 7)
     const bolts: Strike['bolts'] = []
     for (let i = 0; i < count; i++) {
       const mat = new THREE.LineBasicMaterial({
@@ -91,13 +91,29 @@ export class LightningFX {
       blending: THREE.AdditiveBlending, depthWrite: false,
     })
     const flash = new THREE.Sprite(flashMat)
-    flash.scale.setScalar(radius * 2.6)
+    flash.scale.setScalar(radius * (opts?.shake === false ? 4.2 : 2.6))
     group.add(flash)
+    // A point light per strike is expensive and reads as a flicker. The sprite carries the flash.
     const light = new THREE.PointLight(0xbfe0ff, 0, radius * 4)
+    light.visible = false
     group.add(light)
     this.scene.add(group)
-    this.strikes.push({ group, bolts, flash, flashMat, light, age: 0, life: 0.75, regenAt: 0.06, radius })
-    this.camShake = 1
+    // Keep a small fixed budget so several distant zaps cannot pile up.
+    while (this.strikes.length >= 4) this.drop(0)
+    this.strikes.push({ group, bolts, flash, flashMat, light, age: 0, life: opts?.shake === false ? 1.35 : 0.85, regenAt: 0.06, radius })
+    if (opts?.shake !== false) this.camShake = Math.max(this.camShake, 0.55)
+  }
+
+  private drop(index: number): void {
+    const st = this.strikes[index]
+    if (!st) return
+    for (const b of st.bolts) {
+      b.line.geometry.dispose()
+      b.mat.dispose()
+    }
+    st.flashMat.dispose()
+    this.scene.remove(st.group)
+    this.strikes.splice(index, 1)
   }
 
   private regen(b: Strike['bolts'][number], radius: number): void {
@@ -135,12 +151,7 @@ export class LightningFX {
       const flE = fl * fl * (3 - 2 * fl)
       st.flashMat.opacity = Math.min(0.8, flE * (0.75 + 0.12 * Math.sin(st.age * 7)))
       st.light.intensity = flE * 26
-      if (k >= 1) {
-        for (const b of st.bolts) { b.line.geometry.dispose(); b.mat.dispose() }
-        st.flashMat.dispose()
-        this.scene.remove(st.group)
-        this.strikes.splice(s, 1)
-      }
+      if (k >= 1) this.drop(s)
     }
     this.camShake = Math.max(0, this.camShake - dt * 1.5)
   }

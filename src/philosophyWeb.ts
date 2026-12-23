@@ -703,6 +703,7 @@ export type PhilosophyWebHandle = {
   activate: () => void
   deactivate: () => void
   dispose: () => void
+  openDeep: (id: string) => void
 }
 
 export function philosophyWebSectionHtml(): string {
@@ -765,7 +766,7 @@ export function mountPhilosophyWeb(philRoot: HTMLElement): PhilosophyWebHandle {
   const legend = philRoot.querySelector<HTMLElement>('#pweb-graph-legend')
 
   if (!graphCanvas || !cosmosCanvas || !cosmosWrap || !deepEl || !deepBody || !deepClose || !timelineTrack || !timelineDetail) {
-    return { activate() {}, deactivate() {}, dispose() {} }
+    return { activate() {}, deactivate() {}, dispose() {}, openDeep() {} }
   }
 
   let active = false
@@ -773,7 +774,7 @@ export function mountPhilosophyWeb(philRoot: HTMLElement): PhilosophyWebHandle {
   let currentPanel: 'graph' | 'timeline' | 'cosmos' = 'graph'
 
   /* —— Deep read —— */
-  const openDeep = (id: string) => {
+  const showDeep = (id: string) => {
     const entry = DEEP_BY_ID[id]
     if (!entry) return
     deepBody.innerHTML = renderDeep(entry)
@@ -781,7 +782,7 @@ export function mountPhilosophyWeb(philRoot: HTMLElement): PhilosophyWebHandle {
     deepEl.setAttribute('aria-hidden', 'false')
     deepEl.classList.add('open')
     deepBody.querySelectorAll<HTMLElement>('[data-deep-link]').forEach((a) => {
-      a.addEventListener('click', () => openDeep(a.dataset.deepLink!))
+      a.addEventListener('click', () => showDeep(a.dataset.deepLink!))
     })
   }
 
@@ -821,15 +822,15 @@ export function mountPhilosophyWeb(philRoot: HTMLElement): PhilosophyWebHandle {
 
   /* —— Graph —— */
   const graph = createForceGraph(graphCanvas, {
-    onSelect: openDeep,
+    onSelect: showDeep,
     legendEl: legend,
   })
 
   /* —— Timeline —— */
-  buildTimeline(timelineTrack, timelineDetail, openDeep)
+  buildTimeline(timelineTrack, timelineDetail, showDeep)
 
   /* —— Cosmos —— */
-  const cosmos = createCosmosMap(cosmosCanvas, cosmosWrap, { onSelect: openDeep })
+  const cosmos = createCosmosMap(cosmosCanvas, cosmosWrap, { onSelect: showDeep })
 
   const onResize = () => {
     graph.resize()
@@ -858,6 +859,10 @@ export function mountPhilosophyWeb(philRoot: HTMLElement): PhilosophyWebHandle {
       cosmos.dispose()
       closeDeep()
       window.removeEventListener('resize', onResize)
+    },
+    openDeep(id: string) {
+      if (disposed) return
+      showDeep(id)
     },
   }
 }

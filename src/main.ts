@@ -1,6 +1,7 @@
 import { ARTISTS } from "./artists.ts"
 import { wallet } from './wallet.ts'
 import { playScreenZap, ZAP_FADE_MS, ZAP_HOLD_MS } from './screenZap.ts'
+import { announceLocalZap, subscribeLiveZaps } from './zapLive.ts'
 import './style.css'
 import * as THREE from 'three'
 import {
@@ -8,6 +9,8 @@ import {
   CLASSICAL_GENRE,
 } from './artists.ts'
 import { CLASSICAL_PERIODS } from './classicalData.ts'
+import { OUTER_NODE_BY_ID, OUTER_REGION_BY_ID, type OuterNode } from './outerShellData.ts'
+import { OuterAudio } from './outerAudio.ts'
 import {
   GENRE_LABEL_RADIUS,
   HEARING_RADIUS,
@@ -61,6 +64,7 @@ const galaxy = new GalaxyScene(canvas)
 const fly = new FlyControls(galaxy.camera, canvas)
 fly.snapToOverview()
 const audio = new ProximityAudio()
+const outerAudio = new OuterAudio()
 
 const ndc = new THREE.Vector2()
 const projected = new THREE.Vector3()
@@ -98,6 +102,9 @@ function panelIsOpen(): boolean {
 
 ui.onEnter = async () => {
   await audio.start()
+  const ctx = audio.getContext()
+  const master = audio.getMaster()
+  if (ctx && master) outerAudio.attach(ctx, master)
   running = true
   fly.enabled = true
   // Start zoomed out: full nebula overview. Toggle/gesture enters fly.
@@ -109,10 +116,12 @@ ui.onEnter = async () => {
 
 ui.onMute = (muted) => {
   audio.setMuted(muted)
+  outerAudio.setMuted(muted)
   player.audio.muted = muted
 }
 ui.onClosePanel = () => {
   galaxy.setSelected(null)
+  galaxy.outerShell.selectedId = null
   galaxy.setViewShift(0, 0)
   // Closing the profile with the pointer (the × button) is a user gesture, so
   // fly mode can take the mouse back without a second click. Escape clears
@@ -136,9 +145,21 @@ function playEnergyZap(artist: { id: string; name: string; color: number; positi
   window.setTimeout(() => {
     panel?.classList.remove('settling')
   }, ZAP_HOLD_MS + ZAP_FADE_MS + 100)
+  galaxy.setLite(true)
   galaxy.zapArtist(artist.id)
   playScreenZap({ color: artist.color, name: artist.name })
+  announceLocalZap(artist.id)
+  window.setTimeout(() => galaxy.setLite(false), ZAP_HOLD_MS + ZAP_FADE_MS + 120)
 }
+
+// Other tabs of this browser. There is no server that carries zaps between people.
+subscribeLiveZaps((event) => {
+  galaxy.showDistantZap(event.artistId)
+  if (location.search.includes('debug')) {
+    const w = window as unknown as { __liveZaps?: string[] }
+    w.__liveZaps = [...(w.__liveZaps ?? []), event.artistId]
+  }
+})
 
 function noteEnergy(
   artist: { id: string; name: string; color: number; position: [number, number, number] },
@@ -190,7 +211,13 @@ ui.onLookAt = (artist) => {
 ui.onEnergy = noteEnergy
 galaxy.syncEnergy(wallet.receivedMap())
 wallet.subscribe(() => galaxy.syncEnergy(wallet.receivedMap()))
-;(window as unknown as { __sivyis?: unknown }).__sivyis = { galaxy, fly, zap: (id: string) => galaxy.zapArtist(id), open: (id: string) => { const a = ARTISTS.find((x) => x.id === id); if (a) openArtist(a) } }
+;(window as unknown as { __sivyis?: unknown }).__sivyis = {
+  galaxy,
+  fly,
+  zap: (id: string) => galaxy.zapArtist(id),
+  seeZap: (id: string) => galaxy.showDistantZap(id),
+  open: (id: string) => { const a = ARTISTS.find((x) => x.id === id); if (a) openArtist(a) },
+}
 
 ui.onClassical = (periodId) => {
   if (!running) return
@@ -201,6 +228,44 @@ ui.onClassical = (periodId) => {
   galaxy.setSelected(null)
   fly.flyToArtist(galaxy.classicalShell.entryPoint(dir))
   ui.fadeGestureHint()
+}
+
+ui.onOuter = (target) => {
+  if (!running) return
+  galaxy.setSelected(null)
+  galaxy.outerShell.selectedId = target?.nodeId ?? null
+  if (target?.nodeId) {
+    const pt = galaxy.outerShell.nodePoint(target.nodeId)
+    if (pt) {
+      fly.flyToArtist(pt, () => {
+        const node = OUTER_NODE_BY_ID[target.nodeId!]
+        if (node) openLore(node)
+      }, 120)
+      ui.fadeGestureHint()
+      return
+    }
+  }
+  if (!target?.regionId) {
+    const pt = galaxy.outerShell.nodePoint('contour')
+    if (pt) {
+      fly.flyToArtist(pt, undefined, 150)
+      ui.fadeGestureHint()
+      return
+    }
+  }
+  const region = OUTER_REGION_BY_ID[(target?.regionId as keyof typeof OUTER_REGION_BY_ID) ?? 'melodies']
+  const dir = new THREE.Vector3(...region.dir)
+  fly.flyToArtist(galaxy.outerShell.entryPoint(dir), undefined, 120)
+  ui.fadeGestureHint()
+}
+
+ui.onPlayOuterCue = (cue) => {
+  void audio.start().then(() => {
+    const ctx = audio.getContext()
+    const master = audio.getMaster()
+    if (ctx && master) outerAudio.attach(ctx, master)
+    outerAudio.play(cue, 0.62)
+  })
 }
 
 ui.onFlyTo = (artist) => {
@@ -243,12 +308,18 @@ fly.onTap = (result) => {
   if (!running) return
   // Mouse clicks are handled by the canvas 'click' listener.
   if (!fly.isTouch && result.pointerType === 'mouse') return
-  const artist = pickAt(result.x, result.y, true)
+  const lore = pickLore(result.x, result.y, true)
+  const artist = lore ? null : pickAt(result.x, result.y, true)
 
   if (result.kind === 'doubletap') {
     if (pendingTap) {
       clearTimeout(pendingTap)
       pendingTap = null
+    }
+    if (lore) {
+      const pt = galaxy.outerShell.nodePoint(lore.id)
+      if (pt) fly.zoomToward(pt)
+      return
     }
     if (artist) {
       // Double-tap on a star: keep the profile, just zoom in.
@@ -267,12 +338,20 @@ fly.onTap = (result) => {
   }
 
   // Single tap on a star opens its profile immediately.
+  if (lore) {
+    openLore(lore)
+    return
+  }
   if (artist) openArtist(artist)
 }
 
 function pickAt(x: number, y: number, touch: boolean) {
   ndc.set((x / window.innerWidth) * 2 - 1, -(y / window.innerHeight) * 2 + 1)
   return galaxy.pick(ndc) ?? galaxy.pickScreen(x, y, touch ? 46 : 26)
+}
+
+function pickLore(x: number, y: number, touch: boolean): OuterNode | null {
+  return galaxy.outerShell.pickScreen(x, y, touch ? 52 : 32, galaxy.camera)
 }
 
 let downXY: [number, number, number] = [0, 0, 0]
@@ -282,6 +361,11 @@ canvas.addEventListener('click', (e) => {
   if (fly.isTouch) return
   // Ignore the click that ends a drag (orbit/look) — only real clicks open a star.
   if (!fly.pointerLocked && Math.hypot(e.clientX - downXY[0], e.clientY - downXY[1]) > 8) return
+  const lore = loreFromEvent(e)
+  if (lore) {
+    openLore(lore)
+    return
+  }
   const artist = artistFromEvent(e)
   if (artist) {
     openArtist(artist)
@@ -343,6 +427,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'm' || e.key === 'M') {
     const next = !audio.muted
     audio.setMuted(next)
+    outerAudio.setMuted(next)
     ui.muted = next
     const btn = app.querySelector('#mute')
     if (btn) {
@@ -361,9 +446,26 @@ function artistFromEvent(e: MouseEvent) {
   return pickAt(e.clientX, e.clientY, false)
 }
 
+function loreFromEvent(e: MouseEvent) {
+  if (fly.pointerLocked) return pickLore(window.innerWidth / 2, window.innerHeight / 2, false)
+  return pickLore(e.clientX, e.clientY, false)
+}
+
+function openLore(node: OuterNode): void {
+  galaxy.setSelected(null)
+  galaxy.outerShell.selectedId = node.id
+  ui.openLore(node)
+  outerAudio.play(node.cue, 0.58)
+  if (fly.pointerLocked) {
+    armSuppressClick()
+    fly.unlock()
+  }
+}
+
 function openArtist(artist: NonNullable<ReturnType<GalaxyScene['pick']>>): void {
   const keepLock = fly.pointerLocked && fly.finePointer
   const profile = getArtistProfile(artist.id)
+  galaxy.outerShell.selectedId = null
   galaxy.setSelected(profile.baseId)
   ui.openPanel(profile)
   frameSelected(artist)
@@ -386,7 +488,11 @@ function frame(): void {
   galaxy.setPlaying(audio.playingId, audio.amplitude)
 
   const closest = galaxy.nearest(origin)
-  if (closest) ui.setNearest(closest.artist, closest.distance)
+  const loreNear = galaxy.outerShell.nearestNode(origin)
+  if (loreNear && loreNear.distance < 280 && (!closest || loreNear.distance < closest.distance)) {
+    ui.setNearestLore(loreNear.handle.node.name, OUTER_REGION_BY_ID[loreNear.handle.node.regionId].name, loreNear.distance)
+    if (loreNear.distance < 90) outerAudio.approach(loreNear.handle.node.cue)
+  } else if (closest) ui.setNearest(closest.artist, closest.distance)
   else ui.setNearest(null, null)
 
   const nearGenre = galaxy.nearestGenre(origin)
@@ -447,8 +553,17 @@ function frame(): void {
       ui.setGenreLabel(nearGenre.genre, x, y, onscreen && !hideForArtist)
     } else {
       // Classical outer shell: label the period (and subgenre) region when near the smoke band.
+      const outerRegion = galaxy.outerShell.nearestRegion(origin)
       const region = galaxy.classicalShell.nearestRegion(origin)
-      if (region) {
+      if (outerRegion) {
+        galaxy.worldToScreen(outerRegion.center, projected)
+        const onscreen = projected.z > -1 && projected.z < 1
+        const x = (projected.x * 0.5 + 0.5) * window.innerWidth
+        const y = (-projected.y * 0.5 + 0.5) * window.innerHeight - 48
+        const name = `Outer shell · ${outerRegion.region.name}`
+        const hideForArtist = closest !== null && closest.distance < 10
+        ui.setGenreLabel({ ...CLASSICAL_GENRE, name, color: outerRegion.region.color }, x, y, onscreen && !hideForArtist)
+      } else if (region) {
         galaxy.worldToScreen(region.center, projected)
         const onscreen = projected.z > -1 && projected.z < 1
         const x = (projected.x * 0.5 + 0.5) * window.innerWidth
@@ -462,9 +577,9 @@ function frame(): void {
     }
   }
 
-  // The payment zap is a full-screen canvas. Skip the galaxy pass while it is up
-  // so the overlay can stay on the display refresh instead of waiting on WebGL.
-  if (!document.querySelector('.screen-zap')) galaxy.render(performance.now() * 0.001)
+  // Keep rendering during a zap so the star shake and the ring stay visible
+  // through the faded profile. Distant zaps are drawn in this same pass.
+  galaxy.render(performance.now() * 0.001)
 }
 
 frame()
@@ -475,7 +590,7 @@ if (new URLSearchParams(location.search).has('debug')) {
 }
 
 // Debug hook for automated screenshots: add ?debug to the URL.
-if (location.search.includes('debug')) Object.assign(window, { __galaxy: galaxy, __fly: fly })
+if (location.search.includes('debug')) Object.assign(window, { __galaxy: galaxy, __fly: fly, __ui: ui, __outerAudio: outerAudio })
 
 /** Keep the selected star visible in the part of the screen not covered by the profile panel. */
 function panelShift(): [number, number] {
