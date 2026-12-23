@@ -482,6 +482,8 @@ export class GalaxyScene {
   private pickables: THREE.Object3D[] = []
   private clock = new THREE.Clock()
   private lastDt = 1 / 60
+  /** Unclamped frame time. Flight stays on lastDt; a strike still fades on the wall clock when frames are slow. */
+  private lastRawDt = 1 / 60
   private selectedId: string | null = null
   private playingId: string | null = null
   private playingAmp = 0
@@ -492,7 +494,7 @@ export class GalaxyScene {
   private bloomPass: UnrealBloomPass
   private quality: QualityTier = 2
   private lightning: LightningFX | null = null
-  private shakes = new Map<StarHandle, { age: number; base: THREE.Vector3; fired: boolean }>()
+  private shakes = new Map<StarHandle, { age: number; base: THREE.Vector3; fired: boolean; distant: boolean }>()
   private fpsEma = 60
   private lastQualityCheck = 0
   private baseBloomStrength = 0.28
@@ -610,7 +612,8 @@ export class GalaxyScene {
   }
 
   get dt(): number {
-    this.lastDt = Math.min(0.05, this.clock.getDelta())
+    this.lastRawDt = this.clock.getDelta()
+    this.lastDt = Math.min(0.05, this.lastRawDt)
     return this.lastDt
   }
 
@@ -655,13 +658,31 @@ export class GalaxyScene {
 
   /** BTC send: violent star shake, then lightning burst + thunder. */
   zapArtist(id: string): void {
+    this.beginZap(id, false)
+  }
+
+  /**
+   * A zap that happened somewhere else. Same star shake and outward bolts,
+   * scaled up with distance so the burst stays readable while flying.
+   * Does not shake the viewer's camera.
+   */
+  showDistantZap(id: string): void {
+    this.beginZap(id, true)
+  }
+
+  private beginZap(id: string, distant: boolean): void {
     const base = baseArtistId(id)
     const handles = this.stars.filter((s) => s.artist.id === id || s.artist.baseId === base)
     if (!handles.length) return
     this.lightning ??= new LightningFX(this.scene, () => this.quality === 0)
     for (const h of handles) {
       const prev = this.shakes.get(h)
-      this.shakes.set(h, { age: 0, base: prev ? prev.base : h.group.position.clone(), fired: false })
+      this.shakes.set(h, {
+        age: 0,
+        base: prev ? prev.base : h.group.position.clone(),
+        fired: false,
+        distant,
+      })
     }
   }
 
@@ -669,15 +690,25 @@ export class GalaxyScene {
     for (const [h, s] of this.shakes) {
       s.age += dt
       const k = Math.max(0, 1 - s.age / 0.6)
-      const amp = h.baseScale * 0.9 * k * k
+      const amp = h.baseScale * 0.55 * k * k
+      const wob = s.age * 36
       h.group.position.set(
-        s.base.x + (Math.random() - 0.5) * amp,
-        s.base.y + (Math.random() - 0.5) * amp,
-        s.base.z + (Math.random() - 0.5) * amp,
+        s.base.x + Math.sin(wob) * amp,
+        s.base.y + Math.cos(wob * 0.8) * amp * 0.65,
+        s.base.z + Math.sin(wob * 1.3) * amp * 0.4,
       )
       if (!s.fired && s.age > 0.12) {
         s.fired = true
-        this.lightning?.strike(s.base, h.baseScale)
+        const dist = this.camera.position.distanceTo(s.base)
+        // Keep a distant burst at a readable world size without filling the screen up close.
+        const radius = s.distant
+          ? Math.max(h.baseScale * 14, Math.min(90, dist * 0.18))
+          : Math.max(3, h.baseScale * 6)
+        this.lightning?.strike(s.base, h.baseScale, {
+          shake: !s.distant,
+          radius,
+          bolts: s.distant ? (this.quality === 0 ? 3 : 5) : undefined,
+        })
       }
       if (s.age >= 0.6) {
         h.group.position.copy(s.base)
@@ -967,7 +998,8 @@ export class GalaxyScene {
     this.classicalShell.update(t, camPos)
     this.outerShell.update(t, camPos)
     this.updateStarMist(t, this.lastDt)
-    this.updateZaps(Math.min(this.lastDt, 0.05))
+    // Age the strike with real time. Clamping to 50ms made a slow frame hold the bolt for many seconds.
+    this.updateZaps(Math.min(this.lastRawDt, 1))
     const lf = this.lightning
     if (lf?.active) lf.applyCamera(this.camera)
     this.composer.render()

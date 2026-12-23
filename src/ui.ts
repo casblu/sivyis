@@ -463,6 +463,7 @@ export class UI {
     this.sheetOffset = 0
     this.panel.classList.add('open')
     this.panel.setAttribute('aria-hidden', 'false')
+    document.body.classList.add('panel-open')
 
     const pb = must(this.panel, '#panel-body')
     pb.scrollTop = 0
@@ -510,6 +511,7 @@ export class UI {
 
   hidePanel(): void {
     this.panel.classList.remove('open')
+    document.body.classList.remove('panel-open')
     this.panel.setAttribute('aria-hidden', 'true')
     this.panel.style.transform = ''
     this.sheetOffset = 0
@@ -667,6 +669,9 @@ export class UI {
         }
         status.classList.remove('err')
         status.textContent = ''
+        // Start the lightning before rewriting the receipt. That DOM work was
+        // landing on the first animation frames and dropping them on a slow CPU.
+        this.onEnergy?.(artist, 'zap')
         // Single-use slider → receipt. Close and reopen to send again.
         must(form, '#zap-confirm').innerHTML = `
           <div class="send-receipt" role="status">
@@ -676,7 +681,6 @@ export class UI {
         this.refreshArtistWalletBits(artist)
         const recent = form.querySelector('#send-recent-list')
         if (recent) recent.innerHTML = this.txRows(wallet.txsToArtist(artist.baseId), false)
-        this.onEnergy?.(artist, 'zap')
       }, slideLabel(), true)
     }
     draw()
@@ -1074,7 +1078,7 @@ function layout(): string {
 
   <div id="gesture-hint" role="status">
     <p><strong>Fly</strong> the galaxy — drag to look · pinch to zoom · tap a star</p>
-    <p class="sub">Search → Look At / Fly To · WASD · click the view to mouse-look (up, down, turn) · Esc releases</p>
+    <p class="sub">Search → Look At / Fly To · WASD · click the view to mouse-look (up, down, turn) · Tab uses an open profile · Esc releases</p>
   </div>
 
   <footer id="hints" class="desktop-only">
@@ -1083,9 +1087,11 @@ function layout(): string {
     <div><kbd>Shift</kbd> boost</div>
     <div><kbd>Mouse</kbd> look up/down &amp; turn (click to capture)</div>
     <div><kbd>Click</kbd> star profile</div>
-    <div><kbd>Esc</kbd> free cursor</div>
+    <div><kbd>Tab</kbd> use profile</div>
+    <div><kbd>Esc</kbd> free cursor, then close</div>
   </footer>
 
+  <div id="nav-hold-hint">Mouse look stays on · Tab or click empty space to use this profile · Esc frees the cursor</div>
   <div id="recapture" class="hidden">Click to recapture mouse look</div>
 
   <aside id="panel" aria-hidden="true">

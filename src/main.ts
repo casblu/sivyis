@@ -1,6 +1,7 @@
 import { ARTISTS } from "./artists.ts"
 import { wallet } from './wallet.ts'
 import { playScreenZap, ZAP_FADE_MS, ZAP_HOLD_MS } from './screenZap.ts'
+import { announceLocalZap, subscribeLiveZaps } from './zapLive.ts'
 import './style.css'
 import * as THREE from 'three'
 import {
@@ -72,7 +73,32 @@ const genrePos = new THREE.Vector3()
 const zoomTarget = new THREE.Vector3()
 const tmpArtistPos = new THREE.Vector3()
 let running = false
-let suppressClick = false
+/** True once desktop fly has captured the mouse, until the user releases it with Escape. */
+let navLockHeld = false
+let escapeRelease = false
+let swallowGen = 0
+
+/** Swallow the single click Chrome synthesizes when pointer lock ends. */
+function armSuppressClick(): void {
+  const gen = ++swallowGen
+  const swallow = (e: Event) => {
+    if (gen !== swallowGen) return
+    swallowGen++
+    document.removeEventListener('click', swallow, true)
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  document.addEventListener('click', swallow, true)
+  window.setTimeout(() => {
+    if (gen !== swallowGen) return
+    swallowGen++
+    document.removeEventListener('click', swallow, true)
+  }, 400)
+}
+
+function panelIsOpen(): boolean {
+  return !!document.getElementById('panel')?.classList.contains('open')
+}
 
 ui.onEnter = async () => {
   await audio.start()
@@ -97,7 +123,16 @@ ui.onClosePanel = () => {
   galaxy.setSelected(null)
   galaxy.outerShell.selectedId = null
   galaxy.setViewShift(0, 0)
+  // Closing the profile with the pointer (the × button) is a user gesture, so
+  // fly mode can take the mouse back without a second click. Escape clears
+  // navLockHeld first and leaves the cursor free.
+  if (navLockHeld && fly.navMode === 'fly' && fly.finePointer && !fly.isTouch && !fly.pointerLocked) {
+    fly.lock()
+  }
 }
+/** While the payment overlay is up, the galaxy skips its WebGL frame so the bolts keep the display cadence. */
+let paymentZapUntil = 0
+
 /** Full-screen lightning + star strike. Same timing as the pre-Energy zap (6ff01a4 / aec4eca). */
 function playEnergyZap(artist: { id: string; name: string; color: number; position: [number, number, number] }): void {
   const panel = document.getElementById('panel')
@@ -113,9 +148,29 @@ function playEnergyZap(artist: { id: string; name: string; color: number; positi
   window.setTimeout(() => {
     panel?.classList.remove('settling')
   }, ZAP_HOLD_MS + ZAP_FADE_MS + 100)
+  galaxy.setLite(true)
   galaxy.zapArtist(artist.id)
-  playScreenZap({ color: artist.color, name: artist.name })
+  // The overlay draws the shaking star. Pausing the galaxy keeps a slow GPU
+  // from stalling the lightning, which shares this thread.
+  paymentZapUntil = performance.now() + ZAP_HOLD_MS
+  canvas!.style.visibility = 'hidden'
+  playScreenZap({ color: artist.color, name: artist.name, star: true })
+  announceLocalZap(artist.id)
+  window.setTimeout(() => {
+    canvas!.style.visibility = ''
+  }, ZAP_HOLD_MS)
+  window.setTimeout(() => galaxy.setLite(false), ZAP_HOLD_MS + ZAP_FADE_MS + 120)
 }
+
+// Other tabs of this browser, and other people via the public Nostr relays.
+subscribeLiveZaps((event) => {
+  galaxy.showDistantZap(event.artistId)
+  if (location.search.includes('debug')) {
+    const w = window as unknown as { __liveZaps?: string[]; __liveZapAt?: number[] }
+    w.__liveZaps = [...(w.__liveZaps ?? []), event.artistId]
+    w.__liveZapAt = [...(w.__liveZapAt ?? []), Date.now()]
+  }
+})
 
 function noteEnergy(
   artist: { id: string; name: string; color: number; position: [number, number, number] },
@@ -167,7 +222,13 @@ ui.onLookAt = (artist) => {
 ui.onEnergy = noteEnergy
 galaxy.syncEnergy(wallet.receivedMap())
 wallet.subscribe(() => galaxy.syncEnergy(wallet.receivedMap()))
-;(window as unknown as { __sivyis?: unknown }).__sivyis = { galaxy, fly, zap: (id: string) => galaxy.zapArtist(id), open: (id: string) => { const a = ARTISTS.find((x) => x.id === id); if (a) openArtist(a) } }
+;(window as unknown as { __sivyis?: unknown }).__sivyis = {
+  galaxy,
+  fly,
+  zap: (id: string) => galaxy.zapArtist(id),
+  seeZap: (id: string) => galaxy.showDistantZap(id),
+  open: (id: string) => { const a = ARTISTS.find((x) => x.id === id); if (a) openArtist(a) },
+}
 
 ui.onClassical = (periodId) => {
   if (!running) return
@@ -230,6 +291,7 @@ ui.onFlyTo = (artist) => {
 
 ui.onTabChange = (tab) => {
   if (tab !== 'galaxy') {
+    navLockHeld = false
     if (fly.pointerLocked) fly.unlock()
     ui.showRecapture(false)
   }
@@ -238,6 +300,7 @@ ui.onTabChange = (tab) => {
 fly.onModeChange = (mode) => {
   ui.setNavMode(mode)
   if (mode === 'overview') {
+    navLockHeld = false
     ui.hidePanel()
     galaxy.setSelected(null)
     ui.showRecapture(false)
@@ -309,10 +372,6 @@ canvas.addEventListener('click', (e) => {
   if (fly.isTouch) return
   // Ignore the click that ends a drag (orbit/look) — only real clicks open a star.
   if (!fly.pointerLocked && Math.hypot(e.clientX - downXY[0], e.clientY - downXY[1]) > 8) return
-  if (suppressClick) {
-    suppressClick = false
-    return
-  }
   const lore = loreFromEvent(e)
   if (lore) {
     openLore(lore)
@@ -323,12 +382,27 @@ canvas.addEventListener('click', (e) => {
     openArtist(artist)
     return
   }
-  if (fly.navMode === 'fly' && !fly.pointerLocked) fly.lock()
+  // Profile is open and the crosshair is on empty space: free the cursor so
+  // the panel can be used. Fly mode stays armed and the close button re-locks.
+  if (fly.pointerLocked && panelIsOpen()) {
+    armSuppressClick()
+    fly.unlock()
+    return
+  }
+  if (fly.navMode === 'fly' && !fly.pointerLocked && !fly.recentlyUnlocked()) fly.lock()
 })
 
 document.addEventListener('pointerlockchange', () => {
+  document.body.classList.toggle('pointer-locked', fly.pointerLocked)
+  if (fly.pointerLocked) {
+    navLockHeld = true
+    escapeRelease = false
+  } else {
+    armSuppressClick()
+    if (escapeRelease) navLockHeld = false
+  }
   if (!running || !fly.finePointer) return
-  ui.showRecapture(fly.navMode === 'fly' && !fly.pointerLocked)
+  ui.showRecapture(fly.navMode === 'fly' && !fly.pointerLocked && !panelIsOpen())
 })
 
 document.addEventListener('pointerlockerror', () => {
@@ -340,7 +414,23 @@ window.addEventListener('keydown', (e) => {
   const tag = (e.target as HTMLElement | null)?.tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA') return
 
+  if (e.key === 'Tab' && fly.pointerLocked && panelIsOpen()) {
+    // Free the cursor to use the profile. Escape still releases look on its own.
+    e.preventDefault()
+    armSuppressClick()
+    fly.unlock()
+    document.getElementById('panel-close')?.focus({ preventScroll: true })
+    return
+  }
   if (e.key === 'Escape') {
+    if (fly.pointerLocked) {
+      // First Escape only releases the mouse (the browser does this too).
+      // The profile stays open so it can be used. A second Escape closes it.
+      escapeRelease = true
+      armSuppressClick()
+      fly.unlock()
+      return
+    }
     galaxy.setSelected(null)
     ui.hidePanel()
     ui.closeWallet()
@@ -378,21 +468,22 @@ function openLore(node: OuterNode): void {
   ui.openLore(node)
   outerAudio.play(node.cue, 0.58)
   if (fly.pointerLocked) {
+    armSuppressClick()
     fly.unlock()
-    suppressClick = true
   }
 }
 
 function openArtist(artist: NonNullable<ReturnType<GalaxyScene['pick']>>): void {
+  const keepLock = fly.pointerLocked && fly.finePointer
   const profile = getArtistProfile(artist.id)
   galaxy.outerShell.selectedId = null
   galaxy.setSelected(profile.baseId)
   ui.openPanel(profile)
   frameSelected(artist)
-  if (fly.pointerLocked) {
-    fly.unlock()
-    suppressClick = true
-  }
+  // Opening the profile used to call exitPointerLock, which dropped mouse-look
+  // and forced a recapture click. Stay locked. If the open itself released the
+  // lock (focus), take it back in this same click.
+  if (keepLock && !fly.pointerLocked) fly.lock()
 }
 
 function frame(): void {
@@ -497,8 +588,9 @@ function frame(): void {
     }
   }
 
-  // Full-screen opaque profile covers the galaxy: skip WebGL work unless a zap is showing it.
-  galaxy.render(performance.now() * 0.001)
+  // Distant zaps still render in this pass. The payment overlay pauses the
+  // galaxy for its hold, then the scene comes back as the overlay fades.
+  if (performance.now() >= paymentZapUntil) galaxy.render(performance.now() * 0.001)
 }
 
 frame()
