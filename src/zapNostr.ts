@@ -38,7 +38,12 @@ function keys(): { secretKey: Uint8Array; publicKey: string } {
 }
 
 function getPool(): SimplePool {
-  pool ??= new SimplePool({ enableReconnect: true })
+  // Default connect wait is 3s, and a first failure is not retried by the pool.
+  // Live zaps need the subscription to come back if a relay is slow to open.
+  if (!pool) {
+    pool = new SimplePool({ enableReconnect: true })
+    pool.maxWaitForConnection = 8_000
+  }
   return pool
 }
 
@@ -88,26 +93,50 @@ export function publishZap(event: LiveZap): void {
 /** Hear fresh zaps from other sessions. This session's own events are ignored. */
 export function subscribeNostrZaps(onZap: (event: LiveZap, id: string) => void): () => void {
   const { publicKey: mine } = keys()
-  const since = Math.floor((Date.now() - ZAP_MAX_AGE_MS) / 1000)
+  let stopped = false
   let sub: { close: () => void } | null = null
-  try {
-    sub = getPool().subscribeMany(
-      ZAP_RELAYS,
-      { kinds: [ZAP_KIND], '#t': [ZAP_TAG], since },
-      {
-        onevent(event: Event) {
-          if (event.pubkey === mine) return
-          if (event.kind !== ZAP_KIND) return
-          const parsed = parseContent(event.content)
-          if (!parsed || !isFreshZap(parsed.at)) return
-          onZap(parsed, event.id)
+  let retryTimer = 0
+
+  const listen = () => {
+    if (stopped) return
+    const since = Math.floor((Date.now() - ZAP_MAX_AGE_MS) / 1000)
+    try {
+      sub = getPool().subscribeMany(
+        ZAP_RELAYS,
+        { kinds: [ZAP_KIND], '#t': [ZAP_TAG], since },
+        {
+          onevent(event: Event) {
+            if (event.pubkey === mine) return
+            if (event.kind !== ZAP_KIND) return
+            const parsed = parseContent(event.content)
+            if (!parsed || !isFreshZap(parsed.at)) return
+            onZap(parsed, event.id)
+          },
+          onclose() {
+            // subscribeMany closes only after every relay has dropped.
+            if (stopped || retryTimer) return
+            retryTimer = window.setTimeout(() => {
+              retryTimer = 0
+              listen()
+            }, 1200)
+          },
         },
-      },
-    )
-  } catch {
-    sub = null
+      )
+    } catch {
+      sub = null
+      if (!stopped && !retryTimer) {
+        retryTimer = window.setTimeout(() => {
+          retryTimer = 0
+          listen()
+        }, 1200)
+      }
+    }
   }
+
+  listen()
   return () => {
+    stopped = true
+    if (retryTimer) window.clearTimeout(retryTimer)
     sub?.close()
   }
 }

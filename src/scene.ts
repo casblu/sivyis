@@ -482,6 +482,8 @@ export class GalaxyScene {
   private pickables: THREE.Object3D[] = []
   private clock = new THREE.Clock()
   private lastDt = 1 / 60
+  /** Unclamped frame time. Flight stays on lastDt; a strike still fades on the wall clock when frames are slow. */
+  private lastRawDt = 1 / 60
   private selectedId: string | null = null
   private playingId: string | null = null
   private playingAmp = 0
@@ -610,7 +612,8 @@ export class GalaxyScene {
   }
 
   get dt(): number {
-    this.lastDt = Math.min(0.05, this.clock.getDelta())
+    this.lastRawDt = this.clock.getDelta()
+    this.lastDt = Math.min(0.05, this.lastRawDt)
     return this.lastDt
   }
 
@@ -995,7 +998,8 @@ export class GalaxyScene {
     this.classicalShell.update(t, camPos)
     this.outerShell.update(t, camPos)
     this.updateStarMist(t, this.lastDt)
-    this.updateZaps(Math.min(this.lastDt, 0.05))
+    // Age the strike with real time. Clamping to 50ms made a slow frame hold the bolt for many seconds.
+    this.updateZaps(Math.min(this.lastRawDt, 1))
     const lf = this.lightning
     if (lf?.active) lf.applyCamera(this.camera)
     this.composer.render()
